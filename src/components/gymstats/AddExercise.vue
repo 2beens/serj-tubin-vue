@@ -127,6 +127,12 @@
 <script>
 import axios from 'axios'
 import GymStatsData from '@/gymstats'
+import {
+  enqueueSet,
+  flushOutbox,
+  localTimestamp,
+  plainExerciseName,
+} from '@/gymstats/outbox'
 
 export default {
   name: 'AddExercise',
@@ -367,59 +373,27 @@ export default {
         return
       }
 
-      const requestBody = {
-        muscleGroup: this.exercise.muscleGroup.id,
-        exerciseId: this.exercise.exerciseId,
-        kilos: Number(this.exercise.kilos),
-        reps: Number(this.exercise.reps),
-        metadata,
-      }
+      const selected = this.exercisesForSelectedMuscleGroup.find(
+        (item) => item.exerciseId === this.exercise.exerciseId
+      )
+      const queued = enqueueSet({
+        exerciseName: plainExerciseName(
+          selected && selected.name,
+          this.exercise.exerciseId
+        ),
+        payload: {
+          muscleGroup: this.exercise.muscleGroup.id,
+          exerciseId: this.exercise.exerciseId,
+          kilos: Number(this.exercise.kilos),
+          reps: Number(this.exercise.reps),
+          metadata,
+          createdAt: this.exercise.createdAt || localTimestamp(),
+        },
+      })
 
-      if (this.exercise.createdAt) {
-        requestBody.createdAt = this.exercise.createdAt
-      }
-
-      console.log('adding exercise', requestBody)
-
-      const vm = this
-      axios
-        .post(`${process.env.VUE_APP_API_ENDPOINT}/gymstats`, requestBody, {
-          headers: {
-            'X-SERJ-TOKEN': this.getCookie('sessionkolacic'),
-            'Content-Type': 'application/json',
-          },
-        })
-        .then(function (response) {
-          if (!response.data) {
-            vm.snackbarText = 'Received unexpected response from server'
-            vm.showSnackbar = true
-            console.warn(response)
-            return
-          }
-
-          console.log(
-            `Exercise ${response.data.id} added, today: ${response.data.countToday}, seconds since last: ${response.data.secondsSincePreviousSet}`
-          )
-          const secondsSincePreviousSet =
-            response.data.secondsSincePreviousSet ?? -1
-          // if no previous set was found (e.g. first set of the day), backend will return -1
-          let timeSincePreviousSetMessage = 'no previous set found'
-          if (secondsSincePreviousSet >= 0) {
-            const minutes = Math.floor(secondsSincePreviousSet / 60)
-            const seconds = secondsSincePreviousSet % 60
-            timeSincePreviousSetMessage = `${minutes}m${seconds}s`
-          }
-
-          vm.snackbarText = `Exercise ${response.data.id} added [today: ${response.data.countToday}] [since last: ${timeSincePreviousSetMessage}]`
-          vm.showSnackbar = true
-          vm.showDialog = false
-          vm.$emit('exercise-added', response.data.id)
-        })
-        .catch(function (error) {
-          vm.snackbarText = `Error adding exercise: ${error.message}`
-          vm.showSnackbar = true
-          console.log(error)
-        })
+      this.showDialog = false
+      this.$emit('exercise-added', queued)
+      flushOutbox()
     },
   },
 }
