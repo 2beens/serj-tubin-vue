@@ -10,9 +10,11 @@ RUN yarn install
 ARG VUE_APP_OUTPUT_DIR=dist
 # input arg NODE_ENV and default value is production
 ARG NODE_ENV=production
+# yarn script: "build" (production URLs) or "build-local" (localhost URLs from .env.development)
+ARG YARN_BUILD_SCRIPT=build
 
 COPY . .
-RUN VUE_APP_OUTPUT_DIR=$VUE_APP_OUTPUT_DIR NODE_ENV=$NODE_ENV yarn build
+RUN VUE_APP_OUTPUT_DIR="$VUE_APP_OUTPUT_DIR" NODE_ENV="$NODE_ENV" yarn "$YARN_BUILD_SCRIPT"
 
 # copy the dist folder to the nginx container
 FROM nginx:stable-alpine as production-stage

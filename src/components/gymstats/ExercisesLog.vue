@@ -36,7 +36,7 @@
       </v-col>
       <v-col cols="2">
         <AddExercise
-          @exercise-added="getExercises"
+          @exercise-added="onExerciseQueued"
           style="margin-top: 30px; margin-right: 40px"
         />
       </v-col>
@@ -83,7 +83,7 @@
     <v-row v-if="$vuetify.breakpoint.smAndDown">
       <v-col>
         <AddExercise
-          @exercise-added="getExercises"
+          @exercise-added="onExerciseQueued"
           style="margin-bottom: 0px"
         />
       </v-col>
@@ -128,6 +128,10 @@
           disable-pagination
           class="elevation-1"
         >
+          <template #[`item.id`]="{ item }">
+            <span v-if="item.local">—</span>
+            <span v-else>{{ item.id }}</span>
+          </template>
           <!-- EXERCISE ID -->
           <template #[`item.exerciseId`]="{ item }">
             <v-edit-dialog
@@ -147,6 +151,24 @@
           <!-- EXERCISE NAME (not editable) -->
           <template #[`item.exerciseName`]="{ item }">
             {{ item.exerciseName }}
+            <v-chip
+              v-if="item.pending"
+              x-small
+              color="orange darken-2"
+              class="ml-1"
+              dark
+            >
+              pending
+            </v-chip>
+            <v-chip
+              v-else-if="item.failed"
+              x-small
+              color="red darken-2"
+              class="ml-1"
+              dark
+            >
+              failed
+            </v-chip>
           </template>
           <!-- MUSCLE GROUP -->
           <template #[`item.muscleGroup`]="{ item }">
@@ -261,12 +283,12 @@
         <template v-for="(exercise, index) in stats">
           <v-divider
             v-if="index > 0"
-            :key="`div-${exercise.id}`"
+            :key="`div-${exercise.idempotencyKey || exercise.id}`"
             :dark="$vuetify.theme.dark"
             class="ma-0"
           ></v-divider>
           <v-list-item
-            :key="exercise.id"
+            :key="exercise.idempotencyKey || exercise.id"
             :class="{
               'exercises-log-item--long-press':
                 longPressExerciseId === exercise.id,
@@ -298,6 +320,24 @@
             <v-list-item-content>
               <v-list-item-title>
                 {{ exercise.exerciseName }}
+                <v-chip
+                  v-if="exercise.pending"
+                  x-small
+                  color="orange darken-2"
+                  class="ml-1"
+                  dark
+                >
+                  pending
+                </v-chip>
+                <v-chip
+                  v-else-if="exercise.failed"
+                  x-small
+                  color="red darken-2"
+                  class="ml-1"
+                  dark
+                >
+                  failed
+                </v-chip>
               </v-list-item-title>
               <v-list-item-subtitle style="font-size: 0.8em; color: blue">
                 {{ new Date(exercise.createdAt).toLocaleString() }}
@@ -391,6 +431,17 @@ import AddExercise from '@/components/gymstats/AddExercise.vue'
 import EditExercise from '@/components/gymstats/EditExercise.vue'
 import GymStatsData from '@/gymstats'
 import axios from 'axios'
+import {
+  cancelSet,
+  flushOutbox,
+  onOutbox,
+  pendingSets,
+  plainExerciseName,
+  queuedMessage,
+  startOutbox,
+  toLogRow,
+  updateSet,
+} from '@/gymstats/outbox'
 
 const LONG_PRESS_MS = 500
 
@@ -437,6 +488,7 @@ export default {
       longPressTimer: null,
       longPressExerciseId: null,
       longPressHandled: false,
+      keptSynced: [],
     }
   },
 
@@ -501,6 +553,7 @@ export default {
     if (storedShowTable) {
       this.showTable = storedShowTable === 'true'
     }
+    this.bindOutbox()
     this.getExercises()
     this.startTimeUpdater()
   },
@@ -508,9 +561,111 @@ export default {
   beforeDestroy() {
     this.stopTimeUpdater()
     this.removeContextMenuSuppress()
+    if (this.unsubscribeOutbox) this.unsubscribeOutbox()
   },
 
   methods: {
+    bindOutbox() {
+      const endpoint = process.env.VUE_APP_API_ENDPOINT
+      const headers = () => ({
+        'X-SERJ-TOKEN': this.getCookie('sessionkolacic'),
+        'Content-Type': 'application/json',
+      })
+      const opts = () => ({ headers: headers(), timeout: 10000 })
+      startOutbox({
+        post: (payload) =>
+          axios
+            .post(`${endpoint}/gymstats`, payload, opts())
+            .then((response) => {
+              if (!response || !response.data || !response.data.id) {
+                throw new Error('empty response')
+              }
+              return response.data
+            }),
+        put: (body) =>
+          axios.put(`${endpoint}/gymstats`, body, opts()).then((response) => {
+            if (!response || !response.data) throw new Error('empty response')
+            return response.data
+          }),
+        del: (id) =>
+          axios
+            .delete(`${endpoint}/gymstats/${id}`, opts())
+            .then((response) => {
+              if (!response || !response.data) throw new Error('empty response')
+              return response.data
+            }),
+      })
+      this.unsubscribeOutbox = onOutbox((event) => this.onOutboxEvent(event))
+    },
+
+    onOutboxEvent(event) {
+      if (event.type === 'synced') {
+        const row = this.stats.find((item) => item.idempotencyKey === event.key)
+        if (row) {
+          this.keptSynced = this.keptSynced.filter(
+            (item) => item.idempotencyKey !== event.key
+          )
+          this.keptSynced.push({
+            ...row,
+            id: event.id,
+            local: false,
+            pending: false,
+            failed: false,
+            kept: true,
+            createdAt: event.createdAt || row.createdAt,
+          })
+        }
+        this.mergePending()
+        return
+      }
+      if (event.type === 'dropped') {
+        this.stats = this.stats.filter(
+          (item) => item.idempotencyKey !== event.key
+        )
+        return
+      }
+      if (event.type === 'failed') {
+        const row = this.stats.find((item) => item.idempotencyKey === event.key)
+        if (row) {
+          row.pending = false
+          row.failed = true
+        }
+        this.snackbarText = `Couldn't save set: ${event.message}`
+        this.showSnackbar = true
+      }
+    },
+
+    onExerciseQueued(item) {
+      this.mergePending()
+      const added =
+        this.stats.find((row) => row.idempotencyKey === item.idempotencyKey) ||
+        toLogRow(item)
+      this.snackbarText = queuedMessage(this.stats, added)
+      this.showSnackbar = true
+      flushOutbox()
+    },
+
+    mergePending() {
+      const serverIds = new Set(
+        this.stats.filter((row) => !row.local && !row.kept).map((row) => row.id)
+      )
+      this.keptSynced = this.keptSynced.filter((row) => !serverIds.has(row.id))
+      const local = pendingSets().map(toLogRow)
+      const rest = this.stats.filter((row) => !row.local && !row.kept)
+      const kept = this.keptSynced.map((row) => ({ ...row, kept: true }))
+      this.stats = [...local, ...kept, ...rest].sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      )
+    },
+
+    exerciseLabel(exercise) {
+      const list =
+        GymStatsData.muscleGroupToExercises[exercise.muscleGroup] || []
+      const found = list.find((item) => item.exerciseId === exercise.exerciseId)
+      if (!found) return exercise.exerciseName || exercise.exerciseId
+      return plainExerciseName(found.name, exercise.exerciseId)
+    },
+
     startTimeUpdater() {
       // Update time every second
       this.timeUpdateInterval = setInterval(() => {
@@ -536,11 +691,12 @@ export default {
       }
 
       this.itemsPerPageInput = String(this.itemsPerPage)
+      this.mergePending()
       if (!this.$root.loggedIn) {
         this.loadingData = false
         return
       }
-      this.loadingData = true
+      this.loadingData = !this.stats.some((row) => row.local)
 
       const vm = this
       axios
@@ -556,13 +712,14 @@ export default {
         .then((response) => {
           if (response === null || response.data === null) {
             console.error('get all urls - received null response / data')
-            vm.stats = []
+            vm.stats = vm.stats.filter((row) => row.local || row.kept)
             return
           }
           vm.handleStatsResp(response)
         })
         .catch((error) => {
           console.log(error)
+          vm.mergePending()
         })
         .finally(() => {
           vm.loadingData = false
@@ -660,6 +817,26 @@ export default {
         return
       }
 
+      if (exercise.local) {
+        updateSet(
+          exercise.idempotencyKey,
+          {
+            muscleGroup: exercise.muscleGroup,
+            exerciseId: exercise.exerciseId,
+            kilos,
+            reps,
+            createdAt: exercise.createdAt,
+            metadata,
+          },
+          this.exerciseLabel(exercise)
+        )
+        this.mergePending()
+        this.snackbarText = `Queued ${exercise.exerciseId} updated`
+        this.showSnackbar = true
+        flushOutbox()
+        return
+      }
+
       const requestBody = {
         id: exercise.id,
         muscleGroup: exercise.muscleGroup,
@@ -694,6 +871,16 @@ export default {
     },
 
     deleteExercise(exercise) {
+      if (exercise.local) {
+        if (!confirm(`Remove queued set ${exercise.exerciseId}?`)) return
+        cancelSet(exercise.idempotencyKey)
+        this.mergePending()
+        flushOutbox()
+        this.snackbarText = `Removed queued ${exercise.exerciseId}`
+        this.showSnackbar = true
+        return
+      }
+
       if (
         !confirm(
           `Are you sure you want to delete exercise: [${exercise.id}] ${exercise.exerciseId} ?`
@@ -752,6 +939,7 @@ export default {
         })
         .catch((error) => {
           console.log(error)
+          vm.mergePending()
         })
     },
 
@@ -763,6 +951,7 @@ export default {
           this.stats[i].metadata.testing === 'true' ? 'yes' : 'no'
       }
       this.paginationLen = Math.ceil(response.data.total / this.itemsPerPage)
+      this.mergePending()
     },
 
     getColorFromName(name) {
