@@ -13,6 +13,7 @@
           I use this website and underlying servers/machines as a tech sandbox
           mostly, so... I do not intend to write a lot of stuff here.
         </h5>
+        <h5>Made before the AI revolution.</h5>
         <h2>👨🏼‍💻</h2>
         <h3>
           Curious to look under the hood, see the code of all this? Take a look
