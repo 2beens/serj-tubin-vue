@@ -56,7 +56,7 @@ jobs:
           cache: 'yarn'
 
       - name: Cypress run
-        uses: cypress-io/github-action@v5
+        uses: cypress-io/github-action@v7
         with:
           start: yarn serve-dev
           wait-on: 'http://localhost:8080'

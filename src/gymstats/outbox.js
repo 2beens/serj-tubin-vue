@@ -38,7 +38,7 @@ function drop(key) {
 }
 
 export function newKey() {
-  const webCrypto = globalThis.crypto
+  const webCrypto = typeof window !== 'undefined' ? window.crypto : undefined
   if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID()
   if (typeof webCrypto?.getRandomValues === 'function') {
     const bytes = new Uint8Array(16)
