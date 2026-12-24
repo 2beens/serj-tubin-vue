@@ -6,6 +6,7 @@ let api = null
 let flushing = false
 let listening = false
 let timer = null
+let keySeq = 0
 const subscribers = new Set()
 
 function read() {
@@ -37,9 +38,15 @@ function drop(key) {
 }
 
 export function newKey() {
-  const webCrypto = typeof window !== 'undefined' ? window.crypto : null
-  if (webCrypto && webCrypto.randomUUID) return webCrypto.randomUUID()
-  return `k-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  const webCrypto = globalThis.crypto
+  if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID()
+  if (typeof webCrypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16)
+    webCrypto.getRandomValues(bytes)
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  keySeq += 1
+  return `k-${Date.now()}-${keySeq}`
 }
 
 export function localTimestamp(date = new Date()) {
@@ -60,7 +67,10 @@ export function localTimestamp(date = new Date()) {
 
 export function plainExerciseName(name, fallback) {
   if (!name) return fallback
-  return name.replace(/\s*\([^)]*%\)\s*$/, '')
+  const trimmed = name.trimEnd()
+  const open = trimmed.lastIndexOf('(')
+  if (open > 0 && trimmed.endsWith('%)')) return trimmed.slice(0, open).trimEnd()
+  return name
 }
 
 export function toLogRow(item) {
@@ -164,6 +174,10 @@ function emit(event) {
   subscribers.forEach((fn) => fn(event))
 }
 
+function reportFlushFailure(err) {
+  console.error('gymstats outbox flush failed', err)
+}
+
 function armTimer() {
   if (process.env.NODE_ENV === 'test') return
   if (timer || read().length === 0 || typeof window === 'undefined') return
@@ -173,7 +187,7 @@ function armTimer() {
       timer = null
       return
     }
-    flushOutbox()
+    flushOutbox().catch(reportFlushFailure)
   }, 20000)
 }
 
@@ -208,9 +222,13 @@ function putBody(item) {
 export function startOutbox(impl) {
   api = impl
   if (typeof window !== 'undefined' && !listening) {
-    window.addEventListener('online', () => flushOutbox())
+    window.addEventListener('online', () => {
+      flushOutbox().catch(reportFlushFailure)
+    })
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') flushOutbox()
+      if (document.visibilityState === 'visible') {
+        flushOutbox().catch(reportFlushFailure)
+      }
     })
     listening = true
   }

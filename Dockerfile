@@ -14,7 +14,7 @@ ARG NODE_ENV=production
 ARG YARN_BUILD_SCRIPT=build
 
 COPY . .
-RUN VUE_APP_OUTPUT_DIR=$VUE_APP_OUTPUT_DIR NODE_ENV=$NODE_ENV yarn $YARN_BUILD_SCRIPT
+RUN VUE_APP_OUTPUT_DIR="$VUE_APP_OUTPUT_DIR" NODE_ENV="$NODE_ENV" yarn "$YARN_BUILD_SCRIPT"
 
 # copy the dist folder to the nginx container
 FROM nginx:stable-alpine as production-stage
