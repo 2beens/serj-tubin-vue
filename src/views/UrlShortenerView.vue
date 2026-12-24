@@ -169,7 +169,7 @@ export default {
   name: 'UrlShortenerView',
 
   data: () => ({
-    use2beensUrl: true,
+    use2beensUrl: localStorage.getItem('urlShortenerUse2beens') === 'true',
     searchString: '',
 
     endpoints: apiEndpoints,
@@ -209,35 +209,21 @@ export default {
     },
   },
 
+  watch: {
+    use2beensUrl(value) {
+      localStorage.setItem('urlShortenerUse2beens', String(value))
+      this.loadUrls()
+    },
+  },
+
   mounted: function () {
     if (!this.$root.loggedIn) {
       return
     }
 
+    this.loadUrls()
+
     const vm = this
-    axios
-      .get(vm.getApiEndpoint() + '/all', {
-        headers: {
-          'X-SERJ-TOKEN': this.getCookie('sessionkolacic'),
-        },
-      })
-      .then((response) => {
-        if (response === null || response.data === null) {
-          console.error('get all urls - received null response / data')
-          return
-        }
-        vm.urls = response.data
-
-        for (let i = 0; i < vm.urls.length; i++) {
-          vm.urls[i].timestampForHumans = this.getTimestampString(
-            new Date(vm.urls[i].timestamp * 1000)
-          )
-        }
-      })
-      .catch((error) => {
-        console.log(error)
-      })
-
     setInterval(function () {
       // TODO: if really needed, this can be better done via websockets
       vm.status = statuses['checking']
@@ -274,6 +260,34 @@ export default {
 
     getApiEndpoint() {
       return this.use2beensUrl ? apiEndpoints.twoBeens : apiEndpoints.serjt
+    },
+
+    loadUrls() {
+      if (!this.$root.loggedIn) {
+        return
+      }
+      axios
+        .get(this.getApiEndpoint() + '/all', {
+          headers: {
+            'X-SERJ-TOKEN': this.getCookie('sessionkolacic'),
+          },
+        })
+        .then((response) => {
+          if (response === null || response.data === null) {
+            console.error('get all urls - received null response / data')
+            return
+          }
+          this.urls = response.data
+
+          for (let i = 0; i < this.urls.length; i++) {
+            this.urls[i].timestampForHumans = this.getTimestampString(
+              new Date(this.urls[i].timestamp * 1000)
+            )
+          }
+        })
+        .catch((error) => {
+          console.log(error)
+        })
     },
 
     addUrl() {
