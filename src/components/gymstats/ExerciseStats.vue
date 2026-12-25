@@ -15,7 +15,7 @@
     <section class="mt-5 text-left">
       <h3 class="text-h6">Most trained exercises</h3>
       <p class="text-body-2 text--secondary">
-        Top 3 by share of all logged exercises in each muscle group.
+        Top 10 exercises by share of each muscle group’s logged exercises.
       </p>
       <v-progress-linear v-if="loadingGroups" indeterminate color="cyan" />
       <v-row v-if="groups.length" dense>

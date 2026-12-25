@@ -7,5 +7,5 @@ export function topExercises(distribution) {
     }))
     .filter((exercise) => exercise.percentage > 0)
     .sort((a, b) => b.percentage - a.percentage || a.name.localeCompare(b.name))
-    .slice(0, 3)
+    .slice(0, 10)
 }
