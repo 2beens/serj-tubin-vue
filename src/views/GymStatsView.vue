@@ -66,13 +66,8 @@ export default {
 
   data() {
     return {
-      currentTab: 'log',
+      currentTab: localStorage.getItem('currentTab') || 'log',
     }
-  },
-
-  mounted() {
-    // get currentTab from local storage
-    this.currentTab = localStorage.getItem('currentTab') || 'log'
   },
 
   methods: {

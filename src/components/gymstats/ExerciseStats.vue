@@ -18,7 +18,7 @@
         Top 3 by share of all logged exercises in each muscle group.
       </p>
       <v-progress-linear v-if="loadingGroups" indeterminate color="cyan" />
-      <v-row v-else-if="groups.length" dense>
+      <v-row v-if="groups.length" dense>
         <v-col v-for="group in groups" :key="group.id" cols="12" sm="6" lg="4">
           <v-card outlined class="pa-4" height="100%">
             <h4 class="text-subtitle-1 font-weight-bold">{{ group.name }}</h4>
@@ -29,6 +29,7 @@
                 small
                 color="primary"
                 :loading="group.retrying"
+                :disabled="loadingGroups || groups.some((item) => item.retrying)"
                 @click="retryGroup(group)"
               >
                 Retry
@@ -52,7 +53,7 @@
           </v-card>
         </v-col>
       </v-row>
-      <p v-else>No exercises logged yet.</p>
+      <p v-else-if="!loadingGroups">No exercises logged yet.</p>
     </section>
   </v-container>
 </template>
@@ -90,16 +91,21 @@ export default {
     }
   },
 
-  mounted() {
-    this.refreshAverageSetDurationData()
-    Promise.all(
-      GymStatsData.muscleGroups.map((group) => this.loadGroup(group))
-    ).then((groups) => {
-      this.groups = groups.filter(
-        (group) => group.failed || group.exercises.length
-      )
-      this.loadingGroups = false
-    })
+  async mounted() {
+    await this.refreshAverageSetDurationData()
+    for (const group of GymStatsData.muscleGroups) {
+      // Each GET can also trigger a preflight. Space out even fast responses.
+      if (this.stopped) return
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      if (this.stopped) return
+      const result = await this.loadGroup(group)
+      if (result.failed || result.exercises.length) this.groups.push(result)
+    }
+    this.loadingGroups = false
+  },
+
+  beforeDestroy() {
+    this.stopped = true
   },
 
   methods: {
@@ -128,7 +134,7 @@ export default {
     },
     refreshAverageSetDurationData() {
       const vm = this
-      axios
+      return axios
         .get(
           process.env.VUE_APP_API_ENDPOINT +
             `/gymstats/sets/avgduration?only_prod=true&exclude_testing_data=true`,
